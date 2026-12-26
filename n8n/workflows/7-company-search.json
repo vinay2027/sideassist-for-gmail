@@ -1,0 +1,288 @@
+{
+  "id": "assistantCompanySea",
+  "name": "Assistant - Company search",
+  "active": false,
+  "nodes": [
+    {
+      "id": "67093c85-f91e-4cff-af54-a36ddbb38d64",
+      "name": "Read me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -300
+      ],
+      "parameters": {
+        "width": 620,
+        "height": 240,
+        "content": "## Company search\nLooks in HubSpot first, then on the internet. Typing `web:` before a name goes straight to the internet.\n\n**Do this:** choose the HubSpot credential on both web request nodes and check the workflow chosen in **Web company check**. The HubSpot property names are in **Find companies** and **Shape result**."
+      }
+    },
+    {
+      "id": "14800a15-50eb-498d-ae8e-bf19dba427c0",
+      "name": "Called by front door",
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "query"
+            },
+            {
+              "name": "person_email"
+            },
+            {
+              "name": "crm_name"
+            },
+            {
+              "name": "access"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "815bab4a-e0b2-43da-af3d-ccd4d9f198fc",
+      "name": "Find companies",
+      "position": [
+        220,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/companies/search",
+        "options": {
+          "timeout": 10000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: $json.query, limit: 20, properties: ['name', 'domain', 'hr_system', 'products', 'account_manager', 'hubspot_owner_id', 'lifecyclestage', 'hs_analytics_source'] }) }}"
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Credential to choose: HubSpot (Header Auth)",
+      "notesInFlow": true
+    },
+    {
+      "id": "d32fe330-baaf-4ebb-af6a-f92f11745a04",
+      "name": "Find owner",
+      "position": [
+        440,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.hubapi.com/crm/v3/owners/",
+        "options": {
+          "timeout": 10000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "email",
+              "value": "={{ $('Called by front door').first().json.person_email }}"
+            }
+          ]
+        }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Credential to choose: HubSpot (Header Auth)",
+      "notesInFlow": true
+    },
+    {
+      "id": "d6e2e589-68db-41a8-aa66-9fb66e139345",
+      "name": "Shape result",
+      "position": [
+        660,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const r = $('Called by front door').first().json;\nconst res = $('Find companies').first().json || {};\nconst owner = (($input.first().json || {}).results || [])[0] || {};\nconst stop = (status, message, web) => [{ json: { status, message, web: !!web } }];\n// Typing web: before a name goes straight to the internet\nif (/^\\s*web\\s*:/i.test(String(r.query || ''))) return stop('not_found', 'Searching the internet.', true);\nif (!Array.isArray(res.results)) return stop('error', 'HubSpot could not be searched. Please try again.');\nconst norm = (v) => String(v || '').toLowerCase().trim();\nconst nice = (v) => String(v || '').split(';').map((x) => x.trim()).filter(Boolean).map((x) => /^[A-Z_]+$/.test(x) && x.includes('_') ? x.replace(/_/g, ' ').toLowerCase() : x).join(', ');\nconst mine = (p) => r.access === 'all' || (!!owner.id && String(owner.id) === String(p.hubspot_owner_id || '')) || (!!norm(r.crm_name) && norm(r.crm_name) === norm(p.account_manager));\nif (!res.results.length) return stop('not_found', 'No company was found in HubSpot.', true);\nconst found = res.results.map((x) => x.properties || {}).filter(mine);\nif (!found.length) return stop('no_company_access', 'Company access not found. For public information only, type web: before the name.');\nconst q = norm(r.query);\nconst exact = (p) => (norm(p.name) === q || norm(p.domain) === q ? 0 : 1);\nfound.sort((a, b) => exact(a) - exact(b));\nconst sections = found.slice(0, 5).map((p) => ({ title: p.name || p.domain || 'Unnamed company', lines: [\n  'Website: ' + (p.domain || 'not in HubSpot'),\n  'HR system: ' + (nice(p.hr_system) || 'not in HubSpot'),\n  'Products: ' + (nice(p.products) || 'not in HubSpot'),\n  'Company source: ' + (nice(p.hs_analytics_source) || 'not in HubSpot'),\n  'Stage: ' + (nice(p.lifecyclestage) || 'not in HubSpot'),\n  'Account manager: ' + (nice(p.account_manager) || 'not in HubSpot')\n] }));\nconst message = (sections.length === 1 ? '1 company found' : sections.length + ' companies shown') + ' in HubSpot. Not the right one? Type web: before the name to search the internet.';\nreturn [{ json: { status: 'ready', web: false, title: 'Company search', client_name: 'Results for ' + r.query, message, sections } }];"
+      }
+    },
+    {
+      "id": "75b7dc91-0955-42ea-a026-6868453cbc11",
+      "name": "Search the internet?",
+      "position": [
+        880,
+        0
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "7dcb20ba-cbdc-44bd-ae59-12056b2ce35d",
+              "leftValue": "={{ $json.web }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "ebb1430e-0cbe-4aac-a060-acc11b5fd829",
+      "name": "Web company check",
+      "position": [
+        1100,
+        0
+      ],
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "assistantWebCompany",
+          "cachedResultName": "Assistant - Web company check"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ $('Called by front door').first().json.query }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "2b99c23f-6ee1-47f3-a3b7-4ae46b2e122d",
+      "name": "Return",
+      "position": [
+        1320,
+        0
+      ],
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Called by front door": {
+      "main": [
+        [
+          {
+            "node": "Find companies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find companies": {
+      "main": [
+        [
+          {
+            "node": "Find owner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find owner": {
+      "main": [
+        [
+          {
+            "node": "Shape result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape result": {
+      "main": [
+        [
+          {
+            "node": "Search the internet?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search the internet?": {
+      "main": [
+        [
+          {
+            "node": "Web company check",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Web company check": {
+      "main": [
+        [
+          {
+            "node": "Return",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true,
+    "executionTimeout": 40
+  },
+  "pinData": {}
+}

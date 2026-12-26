@@ -1,0 +1,296 @@
+{
+  "id": "assistantFindClient",
+  "name": "Assistant - Find client and access",
+  "active": false,
+  "nodes": [
+    {
+      "id": "cb0da4bf-5426-49dc-a8b9-0b0c5590c47f",
+      "name": "Read me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -300
+      ],
+      "parameters": {
+        "width": 620,
+        "height": 240,
+        "content": "## Find client and access\nFinds the client's company in HubSpot and checks that this person may see it. Read only.\n\nAccess is given to people with access `all`, the HubSpot company owner, or the person named in the company property `account_manager`.\n\n**Do this:** choose the HubSpot credential on the three web request nodes."
+      }
+    },
+    {
+      "id": "dbfe40aa-2236-4fb8-a4ff-9f10c6b7ec90",
+      "name": "Called by front door",
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "person_email"
+            },
+            {
+              "name": "crm_name"
+            },
+            {
+              "name": "access"
+            },
+            {
+              "name": "client_email"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "7fd6057a-dca4-4406-a0f0-4d86168daeaf",
+      "name": "Find contact",
+      "position": [
+        220,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/contacts/search",
+        "options": {
+          "timeout": 10000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ filterGroups: [{ filters: [{ propertyName: 'email', operator: 'EQ', value: $json.client_email }] }], properties: ['email', 'firstname', 'associatedcompanyid'], limit: 1 }) }}"
+      },
+      "notes": "Credential to choose: HubSpot (Header Auth)",
+      "notesInFlow": true
+    },
+    {
+      "id": "92104beb-3ff9-43b4-ac10-df5261e5536e",
+      "name": "Build company search",
+      "position": [
+        440,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const FREE = ['gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'yahoo.com', 'icloud.com', 'aol.com', 'proton.me', 'protonmail.com', 'zoho.com', 'rediffmail.com'];\nconst r = $('Called by front door').first().json;\nconst c = (($input.first().json || {}).results || [])[0] || {};\nconst cid = String((c.properties || {}).associatedcompanyid || '');\nconst domain = String(r.client_email || '').split('@')[1] || '';\nconst groups = [];\nif (cid) groups.push({ filters: [{ propertyName: 'hs_object_id', operator: 'EQ', value: cid }] });\nif (domain && !FREE.includes(domain)) groups.push({ filters: [{ propertyName: 'domain', operator: 'EQ', value: domain }] });\nreturn [{ json: {\n  has_search: groups.length > 0, company_id: cid, status: 'not_found', message: 'Client not found in HubSpot. No draft was written.',\n  search: { filterGroups: groups, limit: 5, properties: ['name', 'domain', 'account_manager', 'hubspot_owner_id'] }\n} }];"
+      }
+    },
+    {
+      "id": "043efd55-f807-4d3e-ae64-fe312c97ae11",
+      "name": "Anything to search?",
+      "position": [
+        660,
+        0
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "d3a1bf9f-15a5-4cad-abf5-04d0d5e08ab1",
+              "leftValue": "={{ $json.has_search }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "437bd0ea-7f57-4c13-ab83-e7a7fdc64956",
+      "name": "Find company",
+      "position": [
+        880,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/companies/search",
+        "options": {
+          "timeout": 10000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.search) }}"
+      },
+      "notes": "Credential to choose: HubSpot (Header Auth)",
+      "notesInFlow": true
+    },
+    {
+      "id": "65f3e4a2-0049-4505-a277-553e93a0ef77",
+      "name": "Find owner",
+      "position": [
+        1100,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.hubapi.com/crm/v3/owners/",
+        "options": {
+          "timeout": 10000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "email",
+              "value": "={{ $('Called by front door').first().json.person_email }}"
+            }
+          ]
+        }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Credential to choose: HubSpot (Header Auth)",
+      "notesInFlow": true
+    },
+    {
+      "id": "ba7705af-742b-42a7-ab1b-8f968064f523",
+      "name": "Decide access",
+      "position": [
+        1320,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const r = $('Called by front door').first().json;\nconst key = $('Build company search').first().json;\nconst list = ($('Find company').first().json || {}).results || [];\nconst owner = (($input.first().json || {}).results || [])[0] || {};\nconst stop = (status, message) => [{ json: { go: false, status, message } }];\nconst co = list.find((x) => String(x.id) === key.company_id) || (list.length === 1 ? list[0] : null);\nif (!list.length) return stop('not_found', 'Client not found in HubSpot. No draft was written.');\nif (!co) return stop('not_found', 'More than one HubSpot company matches this email. Please link the contact to the right company.');\nconst p = co.properties || {};\nconst norm = (v) => String(v || '').toLowerCase().replace(/\\s+/g, ' ').trim();\nconst isOwner = !!owner.id && String(owner.id) === String(p.hubspot_owner_id || '');\n// Second way in: the HubSpot company property account_manager equals crm_name in assistant_users.\nconst isManager = !!norm(r.crm_name) && norm(r.crm_name) === norm(p.account_manager);\nif (r.access !== 'all' && !isOwner && !isManager) return stop('no_company_access', 'Company access not found.');\nreturn [{ json: { go: true, status: 'ok', hubspot_company_id: String(co.id), client_name: p.name || '' } }];"
+      }
+    },
+    {
+      "id": "6958927a-8fbb-497f-a716-19e6812f5502",
+      "name": "Return",
+      "position": [
+        1540,
+        0
+      ],
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Called by front door": {
+      "main": [
+        [
+          {
+            "node": "Find contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find contact": {
+      "main": [
+        [
+          {
+            "node": "Build company search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build company search": {
+      "main": [
+        [
+          {
+            "node": "Anything to search?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything to search?": {
+      "main": [
+        [
+          {
+            "node": "Find company",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find company": {
+      "main": [
+        [
+          {
+            "node": "Find owner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find owner": {
+      "main": [
+        [
+          {
+            "node": "Decide access",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide access": {
+      "main": [
+        [
+          {
+            "node": "Return",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true,
+    "executionTimeout": 60
+  },
+  "pinData": {}
+}

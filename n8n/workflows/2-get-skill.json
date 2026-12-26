@@ -1,0 +1,162 @@
+{
+  "id": "assistantGetSkill00",
+  "name": "Assistant - Get skill",
+  "active": false,
+  "nodes": [
+    {
+      "id": "4beb8c8a-b1f8-4d26-ad6e-6cd761c9b142",
+      "name": "Read me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -300
+      ],
+      "parameters": {
+        "width": 620,
+        "height": 240,
+        "content": "## Get skill\nLoads a writing skill from the table `assistant_skills`: the general text, plus extra text for the client's category. Change the table and the next email uses it. No workflow change is needed.\n\n**Do this:** edit **Settings** and choose the Supabase credential on Load skill."
+      }
+    },
+    {
+      "id": "035fb15a-72f8-4840-ac07-d77dab8610a9",
+      "name": "Called by another workflow",
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "skill_name"
+            },
+            {
+              "name": "category"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "581d81de-ccf4-4c94-aa85-3bae6378b2c9",
+      "name": "Settings",
+      "position": [
+        220,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "// Edit this value, then save and publish. No keys or passwords belong here.\nreturn [{ json: {\n  // Your Supabase project address, without a slash at the end\n  supabase_url: 'https://YOUR-PROJECT.supabase.co'\n} }];"
+      }
+    },
+    {
+      "id": "74246209-c601-4ac8-ae15-988bed5d7026",
+      "name": "Load skill",
+      "position": [
+        440,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Settings').first().json.supabase_url }}/rest/v1/assistant_skills",
+        "options": {
+          "timeout": 8000,
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "supabaseApi",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "select",
+              "value": "category,skill_text"
+            },
+            {
+              "name": "name",
+              "value": "=eq.{{ $('Called by another workflow').first().json.skill_name }}"
+            },
+            {
+              "name": "active",
+              "value": "eq.true"
+            },
+            {
+              "name": "category",
+              "value": "={{ 'in.(\"all\",\"' + String($('Called by another workflow').first().json.category || 'all').replace(/[\"\\\\]/g, '') + '\")' }}"
+            }
+          ]
+        }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Credential to choose: Supabase",
+      "notesInFlow": true
+    },
+    {
+      "id": "6eaba42d-60df-4e40-a1fe-a021ccbf46b9",
+      "name": "Put skill together",
+      "position": [
+        660,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "// The general skill (category all) comes first, then the extra rules for this category\nconst rows = ($input.first().json || {}).body;\nconst list = (Array.isArray(rows) ? rows : []).sort((a, b) => (a.category === 'all' ? 0 : 1) - (b.category === 'all' ? 0 : 1));\nif (!list.length) return [{ json: { status: 'not_found', skill_text: '' } }];\nreturn [{ json: { status: 'ok', skill_text: list.map((x) => x.skill_text).join('\\n\\n') } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Called by another workflow": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Load skill",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load skill": {
+      "main": [
+        [
+          {
+            "node": "Put skill together",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true,
+    "executionTimeout": 30
+  },
+  "pinData": {}
+}

@@ -1,0 +1,180 @@
+{
+  "id": "assistantRagAsk0000",
+  "name": "Assistant - RAG search",
+  "active": false,
+  "nodes": [
+    {
+      "id": "41d3809e-4c73-4f3c-a75b-9906612bf3e8",
+      "name": "Read me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -300
+      ],
+      "parameters": {
+        "width": 620,
+        "height": 240,
+        "content": "## RAG search\nFinds the passages in your knowledge base that fit a question, by meaning (embeddings) and by words. If the embedding step fails, it still searches by words.\n\n**Do this:** edit **Settings**, choose the OpenRouter credential on Turn question into numbers, and the Supabase credential on Search by meaning and words."
+      }
+    },
+    {
+      "id": "05ae09b2-f95b-4538-a656-1d01b50bc9f2",
+      "name": "Called by another workflow",
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "question"
+            },
+            {
+              "name": "category"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "9a159d5f-7eb8-4465-a90a-2b51e4ec95c7",
+      "name": "Settings",
+      "position": [
+        220,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "// Edit these values, then save and publish. No keys or passwords belong here.\nreturn [{ json: {\n  // Your Supabase project address, without a slash at the end\n  supabase_url: 'https://YOUR-PROJECT.supabase.co',\n  // Must be the same model as in \"RAG add knowledge\"\n  embedding_model: 'openai/text-embedding-3-small',\n  // How many passages to return, 1 to 10\n  passages: 6,\n  // 0 to 1. Higher = only passages that are very close in meaning\n  min_similarity: 0.25\n} }];"
+      }
+    },
+    {
+      "id": "55a4cae2-f867-4815-a059-4f669c37aa11",
+      "name": "Turn question into numbers",
+      "position": [
+        440,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/embeddings",
+        "options": {
+          "timeout": 6000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $json.embedding_model, dimensions: 1536, input: String($('Called by another workflow').first().json.question || ' ').slice(0, 2000), provider: { data_collection: 'deny' } }) }}"
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Credential to choose: OpenRouter (Header Auth)",
+      "notesInFlow": true
+    },
+    {
+      "id": "466036bd-fb3f-487f-a7e3-a35b807111fd",
+      "name": "Search by meaning and words",
+      "position": [
+        660,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Settings').first().json.supabase_url }}/rest/v1/rpc/assistant_search_knowledge",
+        "options": {
+          "timeout": 8000,
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "supabaseApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ p_question: $('Called by another workflow').first().json.question || '', p_embedding: (($json.data || [])[0] || {}).embedding ? JSON.stringify($json.data[0].embedding) : null, p_category: $('Called by another workflow').first().json.category || 'all', p_limit: $('Settings').first().json.passages, p_min_similarity: $('Settings').first().json.min_similarity }) }}"
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Credential to choose: Supabase",
+      "notesInFlow": true
+    },
+    {
+      "id": "de53a326-af99-4aa6-a9b5-1ea1f874a6e6",
+      "name": "Return passages",
+      "position": [
+        880,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const rows = ($input.first().json || {}).body;\nconst passages = (Array.isArray(rows) ? rows : []).map((x) => ({ text: x.body, source: x.title + (x.section ? ' > ' + x.section : '') }));\nreturn [{ json: { status: passages.length ? 'found' : 'not_found', passages } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Called by another workflow": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Turn question into numbers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Turn question into numbers": {
+      "main": [
+        [
+          {
+            "node": "Search by meaning and words",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search by meaning and words": {
+      "main": [
+        [
+          {
+            "node": "Return passages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true,
+    "executionTimeout": 30
+  },
+  "pinData": {}
+}

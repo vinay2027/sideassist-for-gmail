@@ -1,0 +1,1023 @@
+{
+  "id": "assistantFrontDoor0",
+  "name": "Assistant - Front door",
+  "active": false,
+  "nodes": [
+    {
+      "id": "e527e589-ba1e-4cd6-ae5d-b3e52df740f7",
+      "name": "Read me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -300
+      ],
+      "parameters": {
+        "width": 620,
+        "height": 240,
+        "content": "## Front door\nThe only public address. Checks the Google sign-in, the person and their team, then sends the request to the right workflow.\n\n**Do this:** edit **Settings**, choose the Supabase credential on **Find person** and **Log run**, check the workflow chosen in each Execute Workflow node, then publish this one last."
+      }
+    },
+    {
+      "id": "8961d43e-917a-487f-aec8-0ebe08c5d5c9",
+      "name": "Webhook",
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "gmail-assistant",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "1d1c0ad2-49d0-43a1-a158-6a74e57f6a05"
+    },
+    {
+      "id": "37286b4f-8598-4744-aa1e-2b58f3fb2b1d",
+      "name": "Settings",
+      "position": [
+        220,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "// Edit these values, then save and publish. No keys or passwords belong here.\nreturn [{ json: {\n  // Your Supabase project address, without a slash at the end\n  supabase_url: 'https://YOUR-PROJECT.supabase.co',\n  // Email domains that may use the assistant\n  company_domains: ['example.com'],\n  // Google client IDs of your Gmail panel. \"Check connection\" in the panel shows the ID to add\n  google_client_ids: ['PASTE-YOUR-GOOGLE-CLIENT-ID.apps.googleusercontent.com'],\n  // Which teams can use each feature. Team names match the team column in assistant_users\n  teams: {\n    prepare_reply: ['success', 'all'], client_summary: ['success', 'all'], company_search: ['success', 'all'],\n    read_times: ['success', 'all'], followup_prepare: ['success', 'all'], reply_read: ['success', 'all'],\n    daily_summary: ['success', 'all'], notes_actions: ['success', 'all']\n  }\n} }];"
+      }
+    },
+    {
+      "id": "ae447328-bb0a-45b2-a092-824414df75c3",
+      "name": "Check Google sign-in",
+      "position": [
+        440,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "https://oauth2.googleapis.com/tokeninfo",
+        "options": {
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "id_token",
+              "value": "={{ $('Webhook').first().json.body.id_token }}"
+            }
+          ]
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "2cf3ec05-a82f-4e79-a468-d1e7787c970f",
+      "name": "Read the request",
+      "position": [
+        660,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const set = $('Settings').first().json;\nconst t = $input.first().json || {};\nconst b = ($('Webhook').first().json || {}).body || {};\nconst s = (v, n) => String(v === undefined || v === null ? '' : v).trim().slice(0, n);\nconst email = s(t.email, 200).toLowerCase();\nlet why = '';\nif (!email || String(t.email_verified) !== 'true') why = 'Google could not confirm who you are. Please reopen Gmail and try again.';\nelse if (!set.company_domains.map((d) => d.toLowerCase()).includes(email.split('@')[1])) why = 'This assistant is only for company accounts.';\nelse if (Number(t.exp || 0) * 1000 < Date.now()) why = 'Your sign-in has expired. Please try again.';\nelse if (!set.google_client_ids.includes(String(t.aud))) why = 'Setup is not finished. Client ID to add in n8n: ' + s(t.aud, 200);\n// Extra details for the AI helper. Anything too large is dropped.\nconst data = b.data && typeof b.data === 'object' && !Array.isArray(b.data) && JSON.stringify(b.data).length < 20000 ? b.data : {};\nreturn [{ json: {\n  ok: !why, status: why ? 'no_access' : 'ok', message: why,\n  person_email: email, action: s(b.action, 40).toLowerCase(),\n  client_email: s(b.client_email, 200).toLowerCase(), client_first_name: s(b.client_first_name, 60),\n  subject: s(b.subject, 300), email_text: s(b.email_text, 6000), note: s(b.note, 1000),\n  query: s(b.query, 120), data,\n  emails: (Array.isArray(b.emails) ? b.emails : []).slice(0, 8).map((x) => ({ date: s((x || {}).date, 10), from_client: !!(x || {}).from_client, subject: s((x || {}).subject, 200), preview: s((x || {}).preview, 400) }))\n} }];"
+      }
+    },
+    {
+      "id": "7d9ac8c2-3f97-4186-ab7d-407b3947abe7",
+      "name": "Find person",
+      "position": [
+        880,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Settings').first().json.supabase_url }}/rest/v1/assistant_users",
+        "options": {
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "supabaseApi",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "select",
+              "value": "name,team,access,crm_name"
+            },
+            {
+              "name": "email",
+              "value": "=eq.{{ $json.person_email }}"
+            },
+            {
+              "name": "active",
+              "value": "eq.true"
+            }
+          ]
+        }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Credential to choose: Supabase",
+      "notesInFlow": true
+    },
+    {
+      "id": "94594bcf-bdbc-4934-af11-0291f5f023b1",
+      "name": "Decide",
+      "position": [
+        1100,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const r = $('Read the request').first().json;\nconst rows = ($input.first().json || {}).body;\nconst p = Array.isArray(rows) ? rows[0] : null;\nconst stop = (status, message) => [{ json: { go: false, status, message } }];\nif (!r.ok) return stop('no_access', r.message);\nif (!p) return stop('no_access', \"You don't have access to the assistant yet. Please ask your admin.\");\nif (r.action === 'ping') return stop('ok', 'Connected. Hello ' + p.name + '.');\nconst set = $('Settings').first().json;\nconst TEAMS = set.teams;\nif (!Object.prototype.hasOwnProperty.call(TEAMS, r.action)) return stop('coming_soon', 'This feature is coming soon.');\nif (!TEAMS[r.action].includes(p.team)) return stop('coming_soon', 'This feature is coming soon for your team.');\n// The AI helper uses only what the person's own Gmail panel sends. It reads no company records.\nconst helper = ['read_times', 'followup_prepare', 'reply_read', 'daily_summary', 'notes_actions'].includes(r.action);\nif (r.action === 'company_search') {\n  if (r.query.length < 2) return stop('error', 'Please type a company name or website first.');\n} else if (!helper) {\n  if (!r.client_email) return stop('error', 'Please open a client email first.');\n  if (set.company_domains.map((d) => d.toLowerCase()).includes(r.client_email.split('@')[1])) return stop('error', 'This email is from a colleague, not a client.');\n  if (r.action === 'prepare_reply' && !r.email_text) return stop('error', 'Please open a client email first.');\n}\nreturn [{ json: { ...r, go: true, helper, person_name: p.name, access: p.access, crm_name: p.crm_name || '' } }];"
+      }
+    },
+    {
+      "id": "14813b72-f24f-449a-a950-60c40015006c",
+      "name": "Continue?",
+      "position": [
+        1320,
+        0
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "8c10af6b-1822-4711-afe3-1a6933c15b2c",
+              "leftValue": "={{ $json.go }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "b79e5215-1e1d-4d1b-ac97-0bf32494321f",
+      "name": "Helper task?",
+      "position": [
+        1540,
+        0
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "05e88375-64b2-4e94-ac4e-7da28e12136d",
+              "leftValue": "={{ $json.helper }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "6c3e1132-0a0b-4328-acbf-06406ef5e84f",
+      "name": "AI helper",
+      "position": [
+        1760,
+        0
+      ],
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "assistantAiHelper00",
+          "cachedResultName": "Assistant - AI helper"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "task": "={{ $json.action }}",
+            "person_name": "={{ $json.person_name }}",
+            "client_first_name": "={{ $json.client_first_name }}",
+            "subject": "={{ $json.subject }}",
+            "email_text": "={{ $json.email_text }}",
+            "data": "={{ $json.data }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "task",
+              "displayName": "task",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "person_name",
+              "displayName": "person_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "client_first_name",
+              "displayName": "client_first_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "email_text",
+              "displayName": "email_text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "data",
+              "displayName": "data",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "396e7c94-1289-4857-a69c-dbc38b913091",
+      "name": "Company search?",
+      "position": [
+        1760,
+        180
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "37b0d682-c1e7-4836-acaf-80ac5ba303c5",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "company_search",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "ba10a984-3cc3-4971-a7c0-a096ac76f1b6",
+      "name": "Company search",
+      "position": [
+        1980,
+        0
+      ],
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "assistantCompanySea",
+          "cachedResultName": "Assistant - Company search"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ $json.query }}",
+            "person_email": "={{ $json.person_email }}",
+            "crm_name": "={{ $json.crm_name }}",
+            "access": "={{ $json.access }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "person_email",
+              "displayName": "person_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "crm_name",
+              "displayName": "crm_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "access",
+              "displayName": "access",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "96368752-fced-4dee-a58e-581ae26b2381",
+      "name": "Find client and access",
+      "position": [
+        1980,
+        180
+      ],
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "assistantFindClient",
+          "cachedResultName": "Assistant - Find client and access"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "person_email": "={{ $json.person_email }}",
+            "crm_name": "={{ $json.crm_name }}",
+            "access": "={{ $json.access }}",
+            "client_email": "={{ $json.client_email }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "person_email",
+              "displayName": "person_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "crm_name",
+              "displayName": "crm_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "access",
+              "displayName": "access",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "client_email",
+              "displayName": "client_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b1a07812-46b1-4328-ae28-8d8eb6a144f9",
+      "name": "Access OK?",
+      "position": [
+        2200,
+        0
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "8c10af6b-1822-4711-afe3-1a6933c15b2c",
+              "leftValue": "={{ $json.go }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "cc25df8a-c52e-45a9-a19f-2859684ea641",
+      "name": "Summary?",
+      "position": [
+        2420,
+        0
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "2b91a6ad-7498-4cfc-aef6-bc101a3e5fcc",
+              "leftValue": "={{ $('Decide').first().json.action }}",
+              "rightValue": "client_summary",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "5005138f-c3a9-407c-a693-9576c4cfa395",
+      "name": "Client summary",
+      "position": [
+        2640,
+        0
+      ],
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "assistantClientSumm",
+          "cachedResultName": "Assistant - Client summary"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "hubspot_company_id": "={{ $json.hubspot_company_id }}",
+            "client_name": "={{ $json.client_name }}",
+            "emails": "={{ $('Decide').first().json.emails }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "hubspot_company_id",
+              "displayName": "hubspot_company_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "client_name",
+              "displayName": "client_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "emails",
+              "displayName": "emails",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "array"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "8e54b0bc-963f-4da5-a5c7-095e659cabd3",
+      "name": "Prepare reply",
+      "position": [
+        2640,
+        180
+      ],
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "assistantPrepareRep",
+          "cachedResultName": "Assistant - Prepare reply"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "hubspot_company_id": "={{ $json.hubspot_company_id }}",
+            "client_name": "={{ $json.client_name }}",
+            "person_name": "={{ $('Decide').first().json.person_name }}",
+            "client_first_name": "={{ $('Decide').first().json.client_first_name }}",
+            "subject": "={{ $('Decide').first().json.subject }}",
+            "email_text": "={{ $('Decide').first().json.email_text }}",
+            "note": "={{ $('Decide').first().json.note }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "hubspot_company_id",
+              "displayName": "hubspot_company_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "client_name",
+              "displayName": "client_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "person_name",
+              "displayName": "person_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "client_first_name",
+              "displayName": "client_first_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "email_text",
+              "displayName": "email_text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "50ae2ddd-98d8-4a80-a06c-fa5917c021c9",
+      "name": "Build answer",
+      "position": [
+        2860,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const x = $input.first().json || {};\nconst r = $('Read the request').first().json;\nconst known = ['ready', 'ok', 'coming_soon', 'no_access', 'not_found', 'no_company_access', 'needs_person', 'error'];\nconst good = known.includes(x.status);\nlet message = good ? (x.message || '') : 'Something went wrong. Please try again, or tell your admin.';\nif (r.action !== 'prepare_reply') message = message.replace(' No draft was written.', '');\nconst answer = {\n  status: good ? x.status : 'error', message,\n  client_name: x.client_name || '', subject: x.subject || '', body: x.body || '',\n  title: x.title || '', sections: x.sections || [],\n  sources: x.sources || [], warnings: x.warnings || [], data: x.data || {}\n};\n// The run log holds no email text\nconst calls = x.ai_calls || [];\nconst log = {\n  person_email: r.person_email || null, action: r.action, status: answer.status,\n  hubspot_company_id: x.client_id || null, ai_calls: calls,\n  cost_usd: calls.reduce((sum, c) => sum + Number(c.cost_usd || 0), 0)\n};\nreturn [{ json: { answer, log } }];"
+      }
+    },
+    {
+      "id": "35309464-af49-47fa-a98e-00a628ad5b01",
+      "name": "Reply to Gmail",
+      "position": [
+        3080,
+        0
+      ],
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.answer) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "8980238e-0b7b-4283-a3bd-d58d4ac06165",
+      "name": "Log run",
+      "position": [
+        3300,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Settings').first().json.supabase_url }}/rest/v1/assistant_runs",
+        "options": {
+          "timeout": 10000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "supabaseApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "return=minimal"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Build answer').first().json.log) }}"
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Credential to choose: Supabase",
+      "notesInFlow": true
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Check Google sign-in",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Google sign-in": {
+      "main": [
+        [
+          {
+            "node": "Read the request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read the request": {
+      "main": [
+        [
+          {
+            "node": "Find person",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find person": {
+      "main": [
+        [
+          {
+            "node": "Decide",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide": {
+      "main": [
+        [
+          {
+            "node": "Continue?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Continue?": {
+      "main": [
+        [
+          {
+            "node": "Helper task?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Helper task?": {
+      "main": [
+        [
+          {
+            "node": "AI helper",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Company search?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Company search?": {
+      "main": [
+        [
+          {
+            "node": "Company search",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Find client and access",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find client and access": {
+      "main": [
+        [
+          {
+            "node": "Access OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Access OK?": {
+      "main": [
+        [
+          {
+            "node": "Summary?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summary?": {
+      "main": [
+        [
+          {
+            "node": "Client summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI helper": {
+      "main": [
+        [
+          {
+            "node": "Build answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Company search": {
+      "main": [
+        [
+          {
+            "node": "Build answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Client summary": {
+      "main": [
+        [
+          {
+            "node": "Build answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare reply": {
+      "main": [
+        [
+          {
+            "node": "Build answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build answer": {
+      "main": [
+        [
+          {
+            "node": "Reply to Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply to Gmail": {
+      "main": [
+        [
+          {
+            "node": "Log run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true,
+    "executionTimeout": 90
+  },
+  "pinData": {}
+}
